@@ -61,7 +61,7 @@ brew install kind kubectl   # macOS (Docker Desktop должен быть зап
 
 | Секрет | Зачем |
 |---|---|
-| `S3_ENDPOINT`, `S3_ACCESS_KEY`, `S3_SECRET_KEY`, `S3_BUCKET` | постоянное S3 (Yandex Object Storage, AWS, свой MinIO). Без них — эфемерный MinIO внутри job'а |
+| `S3_ENDPOINT`, `S3_ACCESS_KEY`, `S3_SECRET_KEY`, `S3_BUCKET` | постоянное S3 (Yandex Object Storage, AWS, свой MinIO). Без них — эфемерный SeaweedFS (S3 API) внутри job'а; образ minio/minio удалён с Docker Hub |
 | `PACHKA_WEBHOOK_URL` | дублировать уведомление в Пачку |
 
 `GITHUB_TOKEN` выдаётся автоматически: им пушится образ в ghcr и пишутся issue.
