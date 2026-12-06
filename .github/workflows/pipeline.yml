@@ -1,6 +1,6 @@
 # Сквозной пайплайн: commit → CI → тесты → Docker → K8s → S3 → трекер
 #
-#   test ──► build ──► deploy (kind) ──► artifacts (S3/MinIO) ──► notify (GitHub Issues / Пачка)
+#   test ──► build ──► deploy (kind) ──► artifacts (S3/SeaweedFS) ──► notify (GitHub Issues / Пачка)
 #
 # На pull_request: test + build (без push), деплой и уведомления пропускаются.
 # На push в main / ручной запуск: полный конвейер.
@@ -184,8 +184,9 @@ jobs:
           path: deploy-report/
           retention-days: 7
 
-  # ------------------------------------------- 4. Артефакты в S3 (MinIO)
-  # По умолчанию поднимается MinIO прямо в job'е (S3-совместимое хранилище).
+  # ------------------------------------------- 4. Артефакты в S3
+  # По умолчанию прямо в job'е поднимается SeaweedFS — S3-совместимое хранилище
+  # (образ minio/minio удалён с Docker Hub, поэтому MinIO в CI не используется).
   # Если заданы секреты S3_ENDPOINT / S3_ACCESS_KEY / S3_SECRET_KEY / S3_BUCKET —
   # загрузка идёт во внешний S3 (Yandex Object Storage, AWS, свой MinIO и т.п.).
   artifacts:
@@ -232,18 +233,27 @@ jobs:
             } >> "$GITHUB_ENV"
             echo "target=external" >> "$GITHUB_OUTPUT"
           else
-            echo "Starting ephemeral MinIO"
-            docker run -d --name minio -p 9000:9000 \
-              -e MINIO_ROOT_USER=minioadmin -e MINIO_ROOT_PASSWORD=minioadmin \
-              minio/minio server /data
-            for _ in $(seq 1 30); do curl -fs localhost:9000/minio/health/live && break; sleep 1; done
+            echo "Starting ephemeral SeaweedFS (S3 API on :8333)"
+            # Образ по умолчанию выполняет `weed mini`; ключи из env становятся
+            # учётной записью администратора S3, S3_BUCKET создаётся сразу.
+            docker run -d --name s3 -p 8333:8333 \
+              -e AWS_ACCESS_KEY_ID=ciadmin -e AWS_SECRET_ACCESS_KEY=ciadmin-secret \
+              -e S3_BUCKET=ci-artifacts \
+              chrislusf/seaweedfs:4.56
+            ready=""
+            for _ in $(seq 1 60); do
+              if AWS_ACCESS_KEY_ID=ciadmin AWS_SECRET_ACCESS_KEY=ciadmin-secret AWS_DEFAULT_REGION=us-east-1 \
+                   aws --endpoint-url http://localhost:8333 s3 ls >/dev/null 2>&1; then ready=1; break; fi
+              sleep 2
+            done
+            if [ -z "$ready" ]; then echo "S3 (SeaweedFS) did not start"; docker logs s3 | tail -50; exit 1; fi
             {
-              echo "S3_ENDPOINT=http://localhost:9000"
-              echo "AWS_ACCESS_KEY_ID=minioadmin"
-              echo "AWS_SECRET_ACCESS_KEY=minioadmin"
+              echo "S3_ENDPOINT=http://localhost:8333"
+              echo "AWS_ACCESS_KEY_ID=ciadmin"
+              echo "AWS_SECRET_ACCESS_KEY=ciadmin-secret"
               echo "S3_BUCKET=ci-artifacts"
             } >> "$GITHUB_ENV"
-            echo "target=minio (ephemeral)" >> "$GITHUB_OUTPUT"
+            echo "target=seaweedfs (ephemeral)" >> "$GITHUB_OUTPUT"
           fi
           echo "AWS_DEFAULT_REGION=us-east-1" >> "$GITHUB_ENV"
 
