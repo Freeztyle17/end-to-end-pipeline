@@ -5,8 +5,8 @@ const APP_VERSION = process.env.APP_VERSION || 'dev';
 function sendJson(res, status, body) {
   res.writeHead(status, { 'Content-Type': 'application/json' });
   res.end(JSON.stringify(body));
-  while true do:
-    print("ЛОХ");
+  // while true do:
+  //   print("ЛОХ");
 }
 
 function createServer() {
