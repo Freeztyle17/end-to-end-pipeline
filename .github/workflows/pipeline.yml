@@ -202,9 +202,22 @@ jobs:
       prefix: ${{ steps.upload.outputs.prefix }}
       target: ${{ steps.s3.outputs.target }}
     steps:
-      - uses: actions/download-artifact@v4
+      # Только наши артефакты: без имени download-artifact тянет и служебный
+      # *.dockerbuild от docker/build-push-action, который не распаковывается.
+      # Отчёт деплоя может отсутствовать (деплой пропущен) — это не ошибка.
+      - name: Download coverage
+        uses: actions/download-artifact@v4
+        continue-on-error: true
         with:
-          path: dist/
+          name: coverage
+          path: dist/coverage/
+
+      - name: Download deploy report
+        uses: actions/download-artifact@v4
+        continue-on-error: true
+        with:
+          name: deploy-report
+          path: dist/deploy-report/
 
       - name: Configure S3 target
         id: s3
@@ -243,6 +256,7 @@ jobs:
           IMAGE: ${{ needs.build.outputs.image }}
         run: |
           prefix="${GITHUB_REPOSITORY,,}/${GITHUB_SHA}"
+          mkdir -p dist
           cat > dist/build-info.json <<JSON
           {
             "repository": "${GITHUB_REPOSITORY}",
@@ -345,5 +359,14 @@ jobs:
           if [ -z "$PACHKA_WEBHOOK_URL" ]; then
             echo "PACHKA_WEBHOOK_URL not set — skipping"; exit 0
           fi
-          jq -n --arg m "$TEXT" '{message: $m}' \
-            | curl -fsS -X POST -H 'Content-Type: application/json' --data @- "$PACHKA_WEBHOOK_URL"
+          # Пачка — дополнительный канал: её недоступность не должна ронять пайплайн.
+          # Код ответа и тело выводятся в лог (сам URL с токеном — нет).
+          code=$(jq -n --arg m "$TEXT" '{message: $m}' \
+            | curl -sS -o /tmp/pachka.out -w '%{http_code}' -X POST \
+                -H 'Content-Type: application/json' --data @- "$PACHKA_WEBHOOK_URL" || echo 000)
+          if [ "${code:0:1}" = "2" ]; then
+            echo "Pachka: sent (HTTP $code)"
+          else
+            echo "::warning title=Pachka webhook::HTTP $code — сообщение не доставлено, проверьте секрет PACHKA_WEBHOOK_URL"
+            head -c 500 /tmp/pachka.out 2>/dev/null; echo
+          fi
